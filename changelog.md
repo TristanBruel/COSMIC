@@ -1,6 +1,42 @@
 # COSMIC Changelog 
 ## Prepend only please!
 
+## 4.3.3
+
+- Bug fixes
+    - Restarting a TPAGB star whose age is slightly lower due to rounding errors could turn it into a more massive naked He star. We now catch this and rebuild the kw=6 core mass as is done in hrdiag
+    - The WD initial–final mass relation (``ifflag``) is no longer applied to naked He stars, which could gain mass on becoming a WD since the HPE fits are not tuned for He stars
+    - Stars entering RLOF far beyond their Roche lobe were given spin angular momentum that was then moved into the orbit; this could increase periods by up to ~10^7 days! We now force corotation at RLOF onset to use the Roche-limited radius
+    - There were cases where a CMC dynamical interaction cause a periastron collision that we weren't catching; we now treat them as a contact system (common envelope or merger) rather than normal RLOF
+    - PPISN remnant masses for ``pisn=-2`` and ``pisn=-3`` are now capped at the He core mass since the fits could extend pasttheir valid range
+    - Large tidal torques on compact stars are now always fed back to the orbit
+
+## 4.3.2
+
+- Additions/changes
+    - Speed improvements for STROOPWAFEL rejection rates (mostly when using METISSE)
+        - STROOPWAFEL's mixture rejection rate now calls the rejection function once per chunk of components rather than once per component (chunk size set by the new ``rejection_batch_size`` argument of ``AdaptiveSampler``)
+        - METISSE ZAMS radii in ``default_reject`` are now tabulated once on a mass grid, cached, and interpolated, making rejection orders of magnitude faster (set ``n_radius_grid=None`` to compute every radius directly)
+
+- Bug fixes
+    - ``set_reff`` with METISSE treated each mass as the previous star gaining or losing mass, so a radius could depend on the masses before it in the array. Every star now gets a fresh track.
+    - The initial RLOF check in ``Evolve.evolve`` now only runs for SSE, since it uses SSE radii and gave misleading warnings for METISSE.
+
+## 4.3.1
+
+- Additions/changes
+    - Support ``timestep_conditions``, ``bpp_columns``, and ``bcm_columns`` in STROOPWAFEL adaptive importance sampler (new tutorial added)
+    - ``timestep_conditions`` now support ``!=``, and a sublist with only a ``dtp`` (e.g. ``['dtp=10.0']``) now always applies rather than never applying
+    - ``set_checkstates`` now raises a ``ValueError`` for unsupported operators, a bound set twice on the same column, or a sublist without exactly one valid ``dtp``. Previously these were silently ignored
+
+- Bug fixes
+    - Small fix to ensure the every ``bcm`` row obeys eddington limits imposed by ``eddfac`` (this was just a reporting issue, evolution is unaffected)
+    - Two-sided ranges in ``timestep_conditions`` (e.g. ``'1<kstar_1<4'``, or ``'kstar_1>1', 'kstar_1<4'``) only applied the upper bound, they now apply both
+    - When ``dtp`` changed to a finer resolution, the next output stayed at the time set by the old ``dtp``, which could skip whole short phases (e.g. the giant branch after a coarse main sequence). The new resolution now applies straight away
+    - After a phase with ``dtp=0.0``, bcm output stopped until the final state if no condition applied afterwards
+    - ``dtp`` in ``timestep_conditions`` is no longer case-sensitive (``DTP=0.5`` was silently ignored)
+    - Conditions with negative values (e.g. ``'epoch_1>-10'`` or ``'-0.5<bhspin_1<0.5'``) could not be parsed and raised a ``ValueError``
+
 ## 4.3.0
 
 - Bug fixes
