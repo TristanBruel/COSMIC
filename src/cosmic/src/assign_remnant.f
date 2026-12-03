@@ -34,7 +34,7 @@
 
 * Check if remnant is below Chandrasekhar mass
       if(mc_co(kidx).lt.mch)then
-         if(ifflag.ge.1)then
+         if(ifflag.ge.1.and.kw.le.6)then
 *
 * Invoke WD IFMR from HPE, 1995, MNRAS, 272, 800.
 *
@@ -389,7 +389,8 @@
      &                      - 2.37814255d-3*mc_tot**6d0
      &                      + 1.50408118d-5*mc_tot**7d0
      &                      - 4.13587235d-8*mc_tot**8d0
-                     mt = polyfit
+* The fit can overshoot the He core mass so limit to total core mass
+                     mt = MIN(polyfit,mc_tot)
                      pisn_track(kidx)=6
 
                      ! convert from baryonic to gravitational mass
@@ -415,7 +416,8 @@
      &                      - 1.63012111d-3*mc_tot**6d0
      &                      + 1.08052344d-5*mc_tot**7d0
      &                      - 3.11019088d-8*mc_tot**8d0
-                     mt = polyfit
+* The fit can overshoot the He core mass; pulses cannot add mass
+                     mt = MIN(polyfit,mc_tot)
                      pisn_track(kidx)=6
 
                      ! convert from baryonic to gravitational mass
@@ -561,7 +563,7 @@
 * Partial fallback occurred, remnant mass drawn from Normal,
 * but truncated to always be between max NS mass and CO core mass
             call RandomTruncatedNormal(0.8d0 * mc, 0.5d0 * 0.5d0,
-     &                                 idum1, mxns, mc, mt)
+     &                                 idum1, mxns, mc, 0, mt)
          endif
       else
 * NS formed, determine mu and sigma for random normal draw
@@ -577,7 +579,7 @@
              ns_sigma = 0.05d0
          endif
          call RandomTruncatedNormal(ns_mu, ns_sigma, idum1, min_ns_mass,
-     &                              mxns, mt)
+     &                              mxns, 0, mt)
       endif
 
       end
@@ -769,6 +771,23 @@ collapse BH if the CO core mass is outside the Maltsev+25 range
             fallback = 0.0d0
             mt = M_NS
          endif
+      u_NS = ran3(idum1)
+      if ((mc.ge.M1.and.mc.le.M2).or.(mc.ge.M3)) then
+         fallback = 1.0d0
+         mt = mc_tot
+      elseif (mc.gt.M2.and.mc.lt.M3.and.u_NS.lt.maltsev_pf_prob) then
+* Take linear relation from Ugolini+25
+         if (maltsev_fallback.eq.-1) then
+            fallback = 0.06d0*mc - 0.03d0
+            mt = fallback*mt
+* Fixed fallback fraction for all CCSNe
+         else
+            fallback = maltsev_fallback
+            mt = (mc_tot - M_NS) * fallback + M_NS
+         endif
+      else
+         fallback = 0.0d0
+         mt = M_NS
       endif
    
       return

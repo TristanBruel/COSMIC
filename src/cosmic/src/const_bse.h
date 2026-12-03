@@ -17,8 +17,9 @@
      &               bhms_coll_flag,wd_mass_lim,rtmsflag,
      &               maltsev_extrapol,maltsev_model
 
-      REAL*8 don_lim,acc_lim(2),Mbh_initial,smt_periastron_check
-      COMMON /MTVARS/ don_lim,acc_lim,Mbh_initial,smt_periastron_check
+      REAL*8 don_lim,acc_lim(2),Mbh_initial,smt_periastron_check,smt_q
+      COMMON /MTVARS/ don_lim,acc_lim,Mbh_initial,
+     &                smt_periastron_check,smt_q
       INTEGER ce2stageflag
       INTEGER ceflag,cekickflag,cemergeflag,cehestarflag,ussn
       COMMON /CEFLAGS/ ce2stageflag

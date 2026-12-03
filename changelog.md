@@ -1,6 +1,70 @@
 # COSMIC Changelog 
 ## Prepend only please!
 
+## 4.3.6
+
+This release is centred around several (relatively small) fixes to the supernova kick routine.
+
+- Bug fixes (approximately in order of importance)
+    - Fixed the Euler angles (`theta_euler`, `phi_euler`, `psi_euler` in `kick_info`) used to rotate the velocity changes from the second SN into the frame of the first. Previously `phi_euler` was drawn at random whenever the pre-SN orbit was circular, the special cases where the orbital plane does not tilt (or flips) used an unsigned angle, and `psi_euler` was applied with a half-turn error at the second SN (whose frame is built from the opposite relative separation). Together these could make the systemic velocity after two SNe wrong by ~tens of km/s for systems that remained bound. The angles are now described in detail in the `kick_info` docs on the output page.
+    - Rows of `kick_info` (and `natal_kick_array`) are indexed by star, but the kick routine assumed the first row was always the first SN. When the secondary exploded first (e.g. after mass transfer reversed the evolutionary order), its velocities were rotated by empty Euler angles, and the primary's later SN was neither rotated into the first SN's frame nor combined with it in `vsys_1_total`/`vsys_2_total`. The second SN is now identified by whether the other star has already exploded properly.
+    - An inside baseball one: The random number draws in `kick.f` need to happen the same number of times in different branches of if statements otherwise your rng sequence gets messed up. Supplying a natal kick speed is meant to leave the later random draws (kick direction, mean anomaly, etc.) unchanged, but this only worked for certain kick prescriptions in previous versions (basically just not the new ones). The truncated distributions (Mandel Mueller and Shariat+) now always use a fixed number of random draws, and supplied speeds use the matching number for every kickflag. Long story short: this ensures kicks are reproducible.
+    - Checks for a collision immediately after a supernova (in which the exploding star impacts the companion star) previously failed to find any. Ensured that rsun_km is initialised and used vector conditions to make the condition work properly.
+    - `vsys_2_total` left out the systemic velocity from the first SN when the binary survived the first SN but was disrupted by the second.
+    - Update the solving of Kepler's equation during the kick routine to avoid hangs (fixed number of iterations and bracketing roots helps here, see kick.f)
+    - `bhsigmafrac` was applied in log space without being transformed for the Disberg kicks (kickflag=5), this is now fixed.
+
+
+## 4.3.5
+
+- Additions/changes
+    - Added ``LBV_flag = 3``: LBV mass loss following <a class='reference external' href='https://scixplorer.org/abs/2010ApJ...714.1217B/abstract'>Belczynski+2010</a> (as for ``LBV_flag = 2``), but the LBV rate *replaces* the other wind mass loss rather than being added to it. With ``windflag = 2`` or ``3``, this reproduces the LBV behaviour of versions prior to v3.7.2 (for ``windflag = 0, 1, 4``, the pre-v3.7.2 behaviour is ``LBV_flag = 1``)
+    - Added `fill_in_defaults` to `Evolve.evolve()`, which allows users to under-specify their BSE settings and fill the rest with default settings. We caution that all users must carefully consider the setting to use in their binary population synthesis and fully understand the choices they have made in their simulations. Users are responsible for their choices in how to use `COSMIC` to simulate binaries.
+
+- Bug fixes
+    - The metallicity exponent of the hot side (Teff > 25 kK) of the Vink et al. (2001) winds was not set and took the value 0.5 left by the earlier wind prescriptions instead of 0.85 (or ``MLalpha`` when ``eddlimflag = 1``), which overestimated the winds of hot massive stars at low metallicity. Both sides now use the same exponent.
+
+## 4.3.4
+
+- Additions/changes
+    - Added `smt_q` flag. This is a mass ratio limit to enforce stable mass transfer following <a class='reference external' href='https://scixplorer.org/abs/2025arXiv251110728O/abstract'>Olejak+25</a>. Systems with Mdon/Macc >= smt_q meet the criteria. This paper argues that extreme mass ratios can lead to stable, non-conservative mass transfer. When this condition is met, mass transfer is assumed to be always stable, fully non-conservative, and that the mass carries away the specific angular momentum of the donor.
+
+## 4.3.3
+
+- Bug fixes
+    - Restarting a TPAGB star whose age is slightly lower due to rounding errors could turn it into a more massive naked He star. We now catch this and rebuild the kw=6 core mass as is done in hrdiag
+    - The WD initial–final mass relation (``ifflag``) is no longer applied to naked He stars, which could gain mass on becoming a WD since the HPE fits are not tuned for He stars
+    - Stars entering RLOF far beyond their Roche lobe were given spin angular momentum that was then moved into the orbit; this could increase periods by up to ~10^7 days! We now force corotation at RLOF onset to use the Roche-limited radius
+    - There were cases where a CMC dynamical interaction cause a periastron collision that we weren't catching; we now treat them as a contact system (common envelope or merger) rather than normal RLOF
+    - PPISN remnant masses for ``pisn=-2`` and ``pisn=-3`` are now capped at the He core mass since the fits could extend pasttheir valid range
+    - Large tidal torques on compact stars are now always fed back to the orbit
+
+## 4.3.2
+
+- Additions/changes
+    - Speed improvements for STROOPWAFEL rejection rates (mostly when using METISSE)
+        - STROOPWAFEL's mixture rejection rate now calls the rejection function once per chunk of components rather than once per component (chunk size set by the new ``rejection_batch_size`` argument of ``AdaptiveSampler``)
+        - METISSE ZAMS radii in ``default_reject`` are now tabulated once on a mass grid, cached, and interpolated, making rejection orders of magnitude faster (set ``n_radius_grid=None`` to compute every radius directly)
+
+- Bug fixes
+    - ``set_reff`` with METISSE treated each mass as the previous star gaining or losing mass, so a radius could depend on the masses before it in the array. Every star now gets a fresh track.
+    - The initial RLOF check in ``Evolve.evolve`` now only runs for SSE, since it uses SSE radii and gave misleading warnings for METISSE.
+
+## 4.3.1
+
+- Additions/changes
+    - Support ``timestep_conditions``, ``bpp_columns``, and ``bcm_columns`` in STROOPWAFEL adaptive importance sampler (new tutorial added)
+    - ``timestep_conditions`` now support ``!=``, and a sublist with only a ``dtp`` (e.g. ``['dtp=10.0']``) now always applies rather than never applying
+    - ``set_checkstates`` now raises a ``ValueError`` for unsupported operators, a bound set twice on the same column, or a sublist without exactly one valid ``dtp``. Previously these were silently ignored
+
+- Bug fixes
+    - Small fix to ensure the every ``bcm`` row obeys eddington limits imposed by ``eddfac`` (this was just a reporting issue, evolution is unaffected)
+    - Two-sided ranges in ``timestep_conditions`` (e.g. ``'1<kstar_1<4'``, or ``'kstar_1>1', 'kstar_1<4'``) only applied the upper bound, they now apply both
+    - When ``dtp`` changed to a finer resolution, the next output stayed at the time set by the old ``dtp``, which could skip whole short phases (e.g. the giant branch after a coarse main sequence). The new resolution now applies straight away
+    - After a phase with ``dtp=0.0``, bcm output stopped until the final state if no condition applied afterwards
+    - ``dtp`` in ``timestep_conditions`` is no longer case-sensitive (``DTP=0.5`` was silently ignored)
+    - Conditions with negative values (e.g. ``'epoch_1>-10'`` or ``'-0.5<bhspin_1<0.5'``) could not be parsed and raised a ``ValueError``
+
 ## 4.3.0
 
 - Bug fixes

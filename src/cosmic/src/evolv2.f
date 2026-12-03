@@ -205,13 +205,15 @@
       LOGICAL iplot,isave
       REAL*8 rl,mlwind,vrotf,corerd,f_fac
       EXTERNAL rl,mlwind,vrotf,corerd
+      REAL*8 mcy,lamtp,mcagbf
+      EXTERNAL mcagbf
 *
       REAL*8 kw3,wsun,wx
       PARAMETER(kw3=619.2d0,wsun=9.46d+07,wx=9.46d+08)
       LOGICAL output
 *
       REAL*8 qc_fixed
-      LOGICAL switchedCE,disrupt
+      LOGICAL switchedCE,disrupt,force_stable,continue_stable
       integer err
 
 
@@ -288,6 +290,9 @@ Cf2py intent(out) bcm_index_out
       sigmahold = sigma
 *memory for wind mass loss factor
       betahold = beta
+
+* track whether we're currently in a mass transfer phase that is forced to be stable (e.g. due to smt_q crit being hit)
+      continue_stable = .false.
 
 ** SET PULSAR VALUES HERE**
 * PDK
@@ -425,6 +430,27 @@ component.
          rc = radc(k)
          CALL star(kstar(k),mass0(k),mass(k),tm,tn,tscls,lums,GB,zpars,
      &                                                          dtm,k)
+*
+* On a restart, a TP-AGB star with age < tscls(13) will be put back on
+* the EAGB by hrdiag. Here mc = McBAGB can exceed mt leading to a mass gain.
+* To handle this, we can calculate the age from the input core mass by inverting the TP-AGB core
+* growth law with 3rd dredge-up (following tn in SSE_star).
+* KB: 10/22/26
+*
+         if(using_SSE.eq.1.and.kstar(k).eq.6.and.age.lt.tscls(13))then
+            mcx = mcagbf(mass0(k))
+            if(mcx.ge.0.8d0.and.mcx.lt.2.25d0) mcx = 0.44d0*mcx+0.448d0
+            lamtp = MIN(0.9d0,0.3d0+0.001d0*mass0(k)**5)
+            mcy = MAX(mcx,(mc - lamtp*mcx)/(1.d0 - lamtp))
+            if(mcy.le.GB(7))then
+               age = tscls(10) - (1.d0/((GB(5)-1.d0)*GB(2)*GB(4)))*
+     &                           (mcy**(1.d0-GB(5)))
+            else
+               age = tscls(11) - (1.d0/((GB(6)-1.d0)*GB(2)*GB(3)))*
+     &                           (mcy**(1.d0-GB(6)))
+            endif
+            age = MAX(age,tscls(13)*(1.d0 + 1.d-10))
+         endif
          CALL hrdiag(mass0(k),age,mass(k),tm,tn,tscls,lums,GB,zpars,
      &               rm,lum,kstar(k),mc,rc,me,re,k2,bhspin(k),k)
          aj(k) = age
@@ -911,7 +937,8 @@ component.
 *
                djt = (k2str(k)*(mass(k)-massc(k))*rad(k)*rad(k) +
      &                k3*massc(k)*radc(k)*radc(k))*dspint(k)
-               if(kstar(k).le.6.or.ABS(djt)/jspin(k).gt.0.1d0)then
+               if(kstar(k).le.6.or.ABS(djt)/jspin(k).gt.0.1d0.or.
+     &            ABS(djt)*dt.gt.0.02d0*ABS(jorb))then
                   djtt = djtt + djt
                endif
             endif
@@ -1750,6 +1777,12 @@ component.
 * Interpolate back until the primary is just filling its Roche lobe.
 *
          if(rad(j1).ge.1.002d0*rol(j1))then
+*
+* If the call starts with the companion inside the donor (e.g. sep was
+* changed by an encounter in CMC), the RLOF onset cannot be interpolated
+* back to, so treat it as a contact system (CE or merger).
+*
+            if(iter.eq.0.and.sep*(1.d0-ecc).lt.(rad(1)+rad(2)))goto 130
             if(intpol.eq.0) tphys00 = tphys
             intpol = intpol + 1
             if(iter.eq.0) goto 7
@@ -1911,21 +1944,24 @@ component.
       oorb = twopi/tb
       jorb = (mass(1)*mass(2)/(mass(1)+mass(2)))*
      &        sqrt(1.d0-ecc*ecc)*sep*sep*oorb
+      rol(1) = rl(q(1))*sep !okay like this 'cos sep is peri. dist.
+      rol(2) = rl(q(2))*sep
 * Note: this will modify pulsar spin period
+* Use the Roche-limited radius (as radx in the RLOF loop) so a star that
+* enters RLOF with a radius that significantly exceeds the Roche lobe is not 
+* given spin angular momentum that the break-up check then dumps into the orbit.
       if(kstar(1).lt.13)then
          ospin(1) = oorb
-         jspin(1) = (k2str(1)*rad(1)*rad(1)*(mass(1)-massc(1))+
+         jspin(1) = (k2str(1)*MIN(rad(1),rol(1))**2*(mass(1)-massc(1))+
      &               k3*radc(1)*radc(1)*massc(1))*ospin(1)
       endif
       if(kstar(2).lt.13)then
          ospin(2) = oorb
-         jspin(2) = (k2str(2)*rad(2)*rad(2)*(mass(2)-massc(2))+
+         jspin(2) = (k2str(2)*MIN(rad(2),rol(2))**2*(mass(2)-massc(2))+
      &               k3*radc(2)*radc(2)*massc(2))*ospin(2)
       endif
       km0 = dtm0*1.0d+03/tb
       if(km0.lt.tiny) km0 = 0.5d0
-      rol(1) = rl(q(1))*sep !okay like this 'cos sep is peri. dist.
-      rol(2) = rl(q(2))*sep
       iter = 0
       coel = .false.
       change = .false.
@@ -2327,7 +2363,21 @@ component.
          qc = qc_fixed
       endif
 
-      if((kstar(j1).le.1.or.kstar(j1).eq.7).and.q(j1).gt.qc)then
+* If we're already in a forced state of stability, continue
+      if (continue_stable) then
+         force_stable = .true.
+      else
+
+* Store whether we should force stable mass transfer because the smt_q criterion has been met
+*    Either smt_q is negative (i.e. not being used) or the current mass ratio is less than limit of smt_q
+         force_stable = smt_q.gt.-1.d0.and.q(j1).ge.smt_q
+         if (force_stable) then
+            continue_stable = .true.
+         endif
+      endif
+
+      if((kstar(j1).le.1.or.kstar(j1).eq.7).and.q(j1).gt.qc
+     &   .and..not.force_stable)then
 *
 * KB 20 jul 23: This will lead to a merger of the two MS stars.
 * The result is always a single star placed in *2.
@@ -2419,10 +2469,11 @@ component.
 *KB added RRLO_1 flag to send RRLO_1 > 10 into CE for post-MS binaries
 *
       elseif(((kstar(j1).eq.3.or.kstar(j1).eq.5.or.kstar(j1).eq.6.or.
-     &        kstar(j1).eq.8.or.kstar(j1).eq.9)
-     &        .and.(q(j1).gt.qc.or.radx(j1).le.radc(j1))).or.
-     &       (kstar(j1).eq.2.and.q(j1).gt.qc).or.
-     &       (kstar(j1).eq.4.and.q(j1).gt.qc))then
+     &         kstar(j1).eq.8.or.kstar(j1).eq.9)
+     &        .and.((q(j1).gt.qc.and..not.force_stable)
+     &              .or.radx(j1).le.radc(j1))).or.
+     &       (kstar(j1).eq.2.and.q(j1).gt.qc.and..not.force_stable).or.
+     &       (kstar(j1).eq.4.and.q(j1).gt.qc.and..not.force_stable))then
 *
 * Common-envelope evolution.
 *
@@ -2744,7 +2795,7 @@ component.
          tb = (sep/aursun)*SQRT(sep/(aursun*(mass(1)+mass(2))))
          oorb = twopi/tb
       elseif(kstar(j1).ge.10.and.kstar(j1).le.12.and.
-     &       q(j1).gt.qc)then
+     &       q(j1).gt.qc.and..not.force_stable)then
 *
 * Dynamic transfer from a white dwarf.  Secondary will have KW > 9.
 *
@@ -3056,7 +3107,9 @@ component.
 
 
          if(kstar(j2).le.2.or.kstar(j2).eq.4)then
-            if(acc_lim(j2).eq.-1.or.acc_lim(j2).eq.-3)then
+            if(force_stable)then
+               dm2 = 0.0
+            elseif(acc_lim(j2).eq.-1.or.acc_lim(j2).eq.-3)then
                dm2 = MIN(1.d0,10.d0*taum/tkh(j2))*dm1
             elseif(acc_lim(j2).eq.-2.or.acc_lim(j2).eq.-4)then
                dm2 = MIN(1.d0,taum/tkh(j2))*dm1
@@ -3069,7 +3122,9 @@ component.
 * or SAGB star unless the primary is also a helium star.
 *
             if(kstar(j1).ge.7)then
-               if(acc_lim(j2).eq.-1.or.acc_lim(j2).eq.-3)then
+               if(force_stable)then
+                  dm2 = 0.0
+               elseif(acc_lim(j2).eq.-1.or.acc_lim(j2).eq.-3)then
                   dm2 = MIN(1.d0,10.d0*taum/tkh(j2))*dm1
                elseif(acc_lim(j2).eq.-2.or.acc_lim(j2).eq.-4)then
                   dm2 = MIN(1.d0,taum/tkh(j2))*dm1
@@ -3077,7 +3132,9 @@ component.
                   dm2 = acc_lim(j2)*dm1
                endif
             else
-               if(acc_lim(j2).lt.0.d0)then
+               if(force_stable)then
+                  dm2 = 0.0
+               elseif(acc_lim(j2).lt.0.d0)then
                   dm2 = dm1
                elseif(acc_lim(j2).ge.0.d0)then
                   dm2 = acc_lim(j2)*dm1
@@ -3154,7 +3211,9 @@ component.
          elseif(kstar(j2).eq.3.or.kstar(j2).eq.5.or.kstar(j2).eq.6)then
 * We have a giant w/ kstar(j2) = 3,5,6
 *
-            if(acc_lim(j2).eq.-1.or.acc_lim(j2).eq.-2)then
+            if(force_stable)then
+               dm2 = 0.0
+            elseif(acc_lim(j2).eq.-1.or.acc_lim(j2).eq.-2)then
                dm2 = dm1
             elseif(acc_lim(j2).eq.-3)then
                dm2 = MIN(1.d0,10*taum/tkh(j2))*dm1
@@ -3277,20 +3336,21 @@ component.
 * and for novae systems, assume that material is lost from
 * the system as if a wind from the secondary.
 *
-         if(supedd.or.novae.or.int(gamma).eq.-2)then
+         if(supedd.or.novae.or.
+     &      (int(gamma).eq.-2.and..not.force_stable))then
             djorb = djorb + (dm1 - dm22)*mass(j1)*mass(j1)/
      &              (mass(1)+mass(2))**2
 * If gamma == -3: Assume mass is lost through the outer 
 * Lagrangian point, forming a circumbinary disk. See
 * Zapartas+17 Eq. 9 and Artymowicz & Lubow (1994).
 * Set rmin=2a, which is consistent with A&L94 simulations.
-         elseif(int(gamma).eq.-3)then
+         elseif(int(gamma).eq.-3.and..not.force_stable)then
             gammadisc = (mass(1) + mass(2))**2
      &                / (mass(1) * mass(2)) * sqrt(2.d0)
             djorb = djorb + gammadisc * (dm1 - dm2)
 * If gamma == -1 then assume the lost material carries with it
 * the specific angular momentum of the primary and for all
-         elseif(int(gamma).eq.-1) then
+         elseif(int(gamma).eq.-1.or.force_stable) then
             djorb = djorb + (dm1 - dm2)*mass(j2)*mass(j2)/
      &              (mass(1)+mass(2))**2
 * gamma > 0.0 assume that it takes away a fraction gamma of
@@ -3967,7 +4027,11 @@ component.
           rrl1 = rad(1)/rol(1)
           rrl2 = rad(2)/rol(2)
           dt = MAX(dtm,1.0d-12)*1.0d+06
-          if(j1.eq.1)then
+* If the timestep is not changing, ensure there's no mass change in the output
+          if(dtm.le.0.d0)then
+              deltam1_bcm = 0.d0
+              deltam2_bcm = 0.d0
+          elseif(j1.eq.1)then
               deltam1_bcm = (-1.0*dm1 - dms(1))/dt
               deltam2_bcm = (dm2 - dms(2))/dt
           else
@@ -4051,6 +4115,7 @@ component.
          goto 8
       else
          evolve_type = 4.0
+         continue_stable = .false.
          rrl1 = rad(1)/rol(1)
          rrl2 = rad(2)/rol(2)
          teff1 = 1000.d0*((1130.d0*lumin(1)/
@@ -4387,6 +4452,7 @@ component.
 *
 
          evolve_type = 4.0
+         continue_stable = .false.
          rrl1 = rad(1)/rol(1)
          rrl2 = rad(2)/rol(2)
          teff1 = 1000.d0*((1130.d0*lumin(1)/
@@ -4835,7 +4901,11 @@ component.
           rrl1 = rad(1)/rol(1)
           rrl2 = rad(2)/rol(2)
           dt = MAX(dtm,1.0d-12)*1.0d+06
-          if(j1.eq.1)then
+* If the timestep is not changing, ensure there's no mass change in the output
+          if(dtm.le.0.d0)then
+              deltam1_bcm = 0.d0
+              deltam2_bcm = 0.d0
+          elseif(j1.eq.1)then
               deltam1_bcm = (-1.0*dm1 - dms(1))/dt
               deltam2_bcm = (dm2 - dms(2))/dt
           else
