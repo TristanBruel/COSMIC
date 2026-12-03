@@ -1,6 +1,34 @@
 # COSMIC Changelog 
 ## Prepend only please!
 
+## 4.3.6
+
+This release is centred around several (relatively small) fixes to the supernova kick routine.
+
+- Bug fixes (approximately in order of importance)
+    - Fixed the Euler angles (`theta_euler`, `phi_euler`, `psi_euler` in `kick_info`) used to rotate the velocity changes from the second SN into the frame of the first. Previously `phi_euler` was drawn at random whenever the pre-SN orbit was circular, the special cases where the orbital plane does not tilt (or flips) used an unsigned angle, and `psi_euler` was applied with a half-turn error at the second SN (whose frame is built from the opposite relative separation). Together these could make the systemic velocity after two SNe wrong by ~tens of km/s for systems that remained bound. The angles are now described in detail in the `kick_info` docs on the output page.
+    - Rows of `kick_info` (and `natal_kick_array`) are indexed by star, but the kick routine assumed the first row was always the first SN. When the secondary exploded first (e.g. after mass transfer reversed the evolutionary order), its velocities were rotated by empty Euler angles, and the primary's later SN was neither rotated into the first SN's frame nor combined with it in `vsys_1_total`/`vsys_2_total`. The second SN is now identified by whether the other star has already exploded properly.
+    - An inside baseball one: The random number draws in `kick.f` need to happen the same number of times in different branches of if statements otherwise your rng sequence gets messed up. Supplying a natal kick speed is meant to leave the later random draws (kick direction, mean anomaly, etc.) unchanged, but this only worked for certain kick prescriptions in previous versions (basically just not the new ones). The truncated distributions (Mandel Mueller and Shariat+) now always use a fixed number of random draws, and supplied speeds use the matching number for every kickflag. Long story short: this ensures kicks are reproducible.
+    - Checks for a collision immediately after a supernova (in which the exploding star impacts the companion star) previously failed to find any. Ensured that rsun_km is initialised and used vector conditions to make the condition work properly.
+    - `vsys_2_total` left out the systemic velocity from the first SN when the binary survived the first SN but was disrupted by the second.
+    - Update the solving of Kepler's equation during the kick routine to avoid hangs (fixed number of iterations and bracketing roots helps here, see kick.f)
+    - `bhsigmafrac` was applied in log space without being transformed for the Disberg kicks (kickflag=5), this is now fixed.
+
+
+## 4.3.5
+
+- Additions/changes
+    - Added ``LBV_flag = 3``: LBV mass loss following <a class='reference external' href='https://scixplorer.org/abs/2010ApJ...714.1217B/abstract'>Belczynski+2010</a> (as for ``LBV_flag = 2``), but the LBV rate *replaces* the other wind mass loss rather than being added to it. With ``windflag = 2`` or ``3``, this reproduces the LBV behaviour of versions prior to v3.7.2 (for ``windflag = 0, 1, 4``, the pre-v3.7.2 behaviour is ``LBV_flag = 1``)
+    - Added `fill_in_defaults` to `Evolve.evolve()`, which allows users to under-specify their BSE settings and fill the rest with default settings. We caution that all users must carefully consider the setting to use in their binary population synthesis and fully understand the choices they have made in their simulations. Users are responsible for their choices in how to use `COSMIC` to simulate binaries.
+
+- Bug fixes
+    - The metallicity exponent of the hot side (Teff > 25 kK) of the Vink et al. (2001) winds was not set and took the value 0.5 left by the earlier wind prescriptions instead of 0.85 (or ``MLalpha`` when ``eddlimflag = 1``), which overestimated the winds of hot massive stars at low metallicity. Both sides now use the same exponent.
+
+## 4.3.4
+
+- Additions/changes
+    - Added `smt_q` flag. This is a mass ratio limit to enforce stable mass transfer following <a class='reference external' href='https://scixplorer.org/abs/2025arXiv251110728O/abstract'>Olejak+25</a>. Systems with Mdon/Macc >= smt_q meet the criteria. This paper argues that extreme mass ratios can lead to stable, non-conservative mass transfer. When this condition is met, mass transfer is assumed to be always stable, fully non-conservative, and that the mass carries away the specific angular momentum of the donor.
+
 ## 4.3.3
 
 - Bug fixes
