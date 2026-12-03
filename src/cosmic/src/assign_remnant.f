@@ -632,7 +632,7 @@
       PARAMETER(M1S=6.6d0, M2S=7.2d0, M3S=13.0d0,
      &          M1nsS=9.0d0, M2nsS=10.2d0,
      &          M1A=7.4d0, M2A=8.4d0, M3A=15.4d0,
-     &          M1nsA=11.1d0, M2nsS=12.1d0,
+     &          M1nsA=11.1d0, M2nsA=12.1d0,
      &          M1B=7.7d0, M2B=8.3d0, M3B=15.2d0,
      &          M1nsB=9.9d0, M2nsB=10.3d0,
      &          M1C=6.6d0, M2C=7.1d0, M3C=13.2d0,
@@ -711,20 +711,20 @@ collapse BH if the CO core mass is outside the Maltsev+25 range
 
 * Determine fallback and remnant mass based on CO core mass
 * Model A in Maltsev+25
-      if (maltsev_model.eq.1)then
+      if(maltsev_model.eq.1)then
 *   Direct collapse:    if m1 <= mc <= m2 or mc >= m3
 *   NS:                 if mc < m1 or mns1 < mc < mns2
 *   Partial fallback:   maltsev_pf_prob fraction of the time otherwise
          u_NS = ran3(idum1)
-         if ((mc.ge.M1.and.mc.le.M2).or.(mc.ge.M3)) then
+         if((mc.ge.M1.and.mc.le.M2).or.(mc.ge.M3))then
             fallback = 1.0d0
             mt = mc_tot
-         elseif (mc.lt.M1).or.(mc.gt.M1ns.and.mc.lt.M2ns) then
+         elseif((mc.lt.M1).or.(mc.gt.M1ns.and.mc.lt.M2ns))then
             fallback = 0.0d0
             mt = M_NS
-         elseif (mc.gt.M2.and.mc.lt.M1ns.and.u_NS.lt.maltsev_pf_prob) then
+         elseif(mc.gt.M2.and.mc.lt.M1ns.and.u_NS.lt.maltsev_pf_prob)then
 * Take linear relation between NS and BH
-            if (maltsev_fallback.eq.-1) then
+            if(maltsev_fallback.eq.-1)then
                fallback = (mc-M2)/(M1ns-M2)
                mt = (mc_tot - M_NS) * fallback + M_NS
 * Fixed fallback fraction for all CCSNe
@@ -732,31 +732,32 @@ collapse BH if the CO core mass is outside the Maltsev+25 range
                fallback = maltsev_fallback
                mt = (mc_tot - M_NS) * fallback + M_NS
             endif
-         elseif (mc.gt.M2ns.and.mc.lt.M3.and.u_NS.lt.maltsev_pf_prob) then
+         elseif(mc.gt.M2ns.and.mc.lt.M3.and.u_NS.lt.maltsev_pf_prob)then
 * Take linear relation between NS and BH
-            if (maltsev_fallback.eq.-1) then
+            if(maltsev_fallback.eq.-1)then
                fallback = (mc-M2ns)/(M3-M2ns)
                mt = (mc_tot - M_NS) * fallback + M_NS
 * Fixed fallback fraction for all CCSNe
             else
                fallback = maltsev_fallback
                mt = (mc_tot - M_NS) * fallback + M_NS
+            endif
          else
             fallback = 0.0d0
             mt = M_NS
          endif
 * Model B in Maltsev+25
-      elseif (maltsev_model.eq.2)then
+      elseif(maltsev_model.eq.2)then
 *   Direct collapse:    if m1 <= mc <= m2 or mc >= m3
 *   Partial fallback:   maltsev_pf_prob fraction of the time if m2 < mc < m3
 *   NS:                 otherwise
          u_NS = ran3(idum1)
-         if ((mc.ge.M1.and.mc.le.M2).or.(mc.ge.M3)) then
+         if((mc.ge.M1.and.mc.le.M2).or.(mc.ge.M3))then
             fallback = 1.0d0
             mt = mc_tot
-         elseif (mc.gt.M2.and.mc.lt.M3.and.u_NS.lt.maltsev_pf_prob) then
+         elseif(mc.gt.M2.and.mc.lt.M3.and.u_NS.lt.maltsev_pf_prob)then
 * Take linear relation from Ugolini+25
-            if (maltsev_fallback.eq.-1) then
+            if(maltsev_fallback.eq.-1)then
                fallback = 0.06d0*mc - 0.03d0
                mt = fallback*mt
 * Fixed fallback fraction for all CCSNe
